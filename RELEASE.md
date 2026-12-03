@@ -34,6 +34,9 @@ project:
 
 ## Versioning
 
-Bump `version` in `package.json` to match the tag before releasing. The build is
+Bump `version` in `package.json` to match the tag before releasing, and date the
+version's section in `CHANGELOG.md`. If the release changes the host API
+documented in the README, bump `HOST_PROTOCOL` in `src/runtime/registry.ts` and
+add a row to the compatibility tables. The build is
 deterministic, so re-running a release on the same commit reproduces the same
 `dist/plugin.mjs`.

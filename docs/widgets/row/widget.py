@@ -1,10 +1,10 @@
 """
 A minimal layout container anywidget that arranges child anywidgets side by side.
 
-It exists to demonstrate the static-export container-renderer contract: the
-container declares its child-ref traits via `_myst_child_traits`, and its JS
-mounts each child with `host.renderChild(ref, el)` so the children render
-(still linked) with no kernel attached.
+It exists to demonstrate child rendering in a static export: the `children`
+trait holds references to the child widgets, and the container's JS mounts each
+one with `host.renderChild(ref, el)` so the children render (still linked) with
+no kernel attached.
 """
 import pathlib
 
@@ -23,10 +23,6 @@ class Row(anywidget.AnyWidget):
     children = traitlets.List(trait=traitlets.Instance(Widget)).tag(
         sync=True, **widget_serialization
     )
-
-    # The contract marker the static-export plugin reads: which traits hold the
-    # child anywidget refs the container will render itself.
-    _myst_child_traits = traitlets.List(["children"]).tag(sync=True)
 
     gap = traitlets.Unicode("16px").tag(sync=True)
 

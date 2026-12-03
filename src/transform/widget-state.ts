@@ -1,11 +1,13 @@
 // Pure-logic helpers that read the notebook's widget-state map. No I/O.
 
-import { IPY_MODEL_PREFIX } from "../constants.js";
+import { IPY_MODEL_PREFIX, TEXT_REF_PREFIX } from "../constants.js";
 import type {
   InitialModel,
   JsLink,
   SubModelBundle,
+  SubModelEntry,
   WidgetState,
+  WidgetStateEntry,
 } from "../types.js";
 
 // Returns the list of model_ids reachable via IPY_MODEL_<id> strings, walking
@@ -83,13 +85,20 @@ export function collectJsLinks(widgetState: WidgetState): JsLink[] {
   return out;
 }
 
-// Build a flat sub-model bundle: every widget reachable transitively from rootId
-// via IPY_MODEL_<id> strings. rootId itself is NOT included (its state lives in
-// node.model).
-export function buildSubModels(rootId: string, widgetState: WidgetState): SubModelBundle {
+export function isAnywidget(entry: WidgetStateEntry | undefined): boolean {
+  return !!entry && entry.model_module === "anywidget" && !!(entry.state as any)?._esm;
+}
+
+// Collect every widget reachable from `seeds` via IPY_MODEL_<id> strings into a
+// flat bundle, skipping (and not walking through) the ids in `skip`.
+function collectBundle(
+  seeds: string[],
+  widgetState: WidgetState,
+  skip: Iterable<string>,
+): SubModelBundle {
   const out: SubModelBundle = {};
-  const queue = [...collectIpyRefs(widgetState[rootId]?.state)];
-  const seen = new Set<string>([rootId]);
+  const queue = [...seeds];
+  const seen = new Set<string>(skip);
   while (queue.length > 0) {
     const id = queue.shift()!;
     if (seen.has(id)) continue;
@@ -107,8 +116,51 @@ export function buildSubModels(rootId: string, widgetState: WidgetState): SubMod
   return out;
 }
 
-// Build the AST `node.model` payload: the root widget's user state, plus our
-// private _myst_* keys for the runtime shim to consume.
+// Build a flat sub-model bundle: every widget reachable transitively from rootId
+// via IPY_MODEL_<id> strings. rootId itself is NOT included (its state lives in
+// node.model).
+export function buildSubModels(rootId: string, widgetState: WidgetState): SubModelBundle {
+  return collectBundle(collectIpyRefs(widgetState[rootId]?.state), widgetState, [rootId]);
+}
+
+// The anywidget models no displayed widget reaches (a link or controller widget
+// that is created but never shown), plus what they reference. `shipped` holds
+// the ids that already travel with a displayed widget; they are not repeated.
+export function buildPageModels(widgetState: WidgetState, shipped: Iterable<string>): SubModelBundle {
+  const seeds = Object.keys(widgetState).filter((id) => isAnywidget(widgetState[id]));
+  return collectBundle(seeds, widgetState, shipped);
+}
+
+// Several models of one class carry the same `_esm`/`_css` text. Within one
+// widget's payload, store each repeated text once under `_myst_texts` and leave
+// a reference in its place. `hash` names the text.
+export function shareRepeatedTexts(model: InitialModel, hash: (text: string) => string): void {
+  const bundles = [model._myst_submodels, model._myst_page_models];
+  const count = new Map<string, number>();
+  const eachText = (visit: (entry: SubModelEntry, key: string, text: string) => void) => {
+    for (const bundle of bundles) {
+      for (const entry of Object.values(bundle ?? {})) {
+        for (const key of ["_esm", "_css"]) {
+          const text = entry.state[key];
+          if (typeof text === "string" && text.length > 0) visit(entry, key, text);
+        }
+      }
+    }
+  };
+  eachText((_entry, _key, text) => count.set(text, (count.get(text) ?? 0) + 1));
+  const texts: Record<string, string> = {};
+  eachText((entry, key, text) => {
+    if ((count.get(text) ?? 0) < 2) return;
+    const name = hash(text);
+    texts[name] = text;
+    // Copy before editing: the state object is shared with the notebook's widget state.
+    entry.state = { ...entry.state, [key]: TEXT_REF_PREFIX + name };
+  });
+  if (Object.keys(texts).length > 0) model._myst_texts = texts;
+}
+
+// Build the AST `node.model` payload: the root widget's state, plus our private
+// _myst_* keys for the runtime to consume.
 export function buildInitialModel(
   rootId: string,
   widgetState: WidgetState,
@@ -119,14 +171,15 @@ export function buildInitialModel(
   const state = rootEntry.state || {};
   const model: InitialModel = {};
   for (const [key, value] of Object.entries(state)) {
-    if (key.startsWith("_")) continue; // skip _esm, _css, _model_module, etc.
-    model[key] = value; // keep IPY_MODEL_<id> strings for unpack_models
+    // The widget's code and CSS travel separately (wrapper module, _myst_css_text).
+    if (key === "_esm" || key === "_css") continue;
+    model[key] = value; // IPY_MODEL_<id> strings stay as they are, as in live anywidget
   }
+  // The theme's model only offers get(key), so the runtime needs the key list.
+  model._myst_state_keys = Object.keys(model);
   model._myst_buffers = rootEntry.buffers ?? [];
   model._myst_submodels = buildSubModels(rootId, widgetState);
   if (links.length > 0) model._myst_links = links;
-  // Identifiers the runtime shim uses to register the model in the scoped host
-  // registry so cross-widget interop can find each other.
   model._myst_root_id = rootId;
   if ((state as any)._anywidget_id) model._myst_anywidget_id = (state as any)._anywidget_id;
   return model;

@@ -216,9 +216,8 @@ const FIXTURES = {
     },
   }),
 
-  // Container anywidget with two anywidget children (the container-renderer
-  // contract). The container declares its child-ref traits via
-  // _myst_child_traits; each child carries its own _esm and _css. Both children
+  // Container anywidget with two anywidget children, referenced from its
+  // `children` trait. Each child carries its own _esm and _css. Both children
   // must be bundled as renderable submodels (siblings not dropped) so the
   // runtime's host.renderChild can mount each one.
   "container-children.ipynb": notebook({
@@ -227,7 +226,6 @@ const FIXTURES = {
       container1: anywidgetEntry({
         widget_id: "row_container",
         _anywidget_id: "tests.Row",
-        _myst_child_traits: ["children"],
         children: ["IPY_MODEL_childA", "IPY_MODEL_childB"],
       }),
       childA: anywidgetEntry({
@@ -240,6 +238,34 @@ const FIXTURES = {
         widget_id: "child_b",
         _css: ".child-b { color: green; }\n",
       }),
+    },
+  }),
+
+  // Two displayed widgets plus anywidgets that are never displayed: a `linker`
+  // that references a displayed widget and a plain helper model, and a second
+  // undisplayed widget. They must travel on exactly one displayed widget. The
+  // unreferenced non-anywidget model must not travel at all.
+  "not-displayed.ipynb": notebook({
+    cells: [widgetViewCell("shown1"), widgetViewCell("shown2")],
+    widgetState: {
+      shown1: anywidgetEntry({ value: 1, _anywidget_id: "tests.Counter" }),
+      shown2: anywidgetEntry({ value: 2 }),
+      linker: anywidgetEntry({ source: "IPY_MODEL_shown1", options: "IPY_MODEL_options" }),
+      options: {
+        model_module: "@jupyter-widgets/base",
+        model_module_version: "*",
+        model_name: "OptionsModel",
+        state: { factor: 10 },
+        buffers: [],
+      },
+      controller: anywidgetEntry({ mode: "auto" }),
+      orphan: {
+        model_module: "@jupyter-widgets/controls",
+        model_module_version: "*",
+        model_name: "IntSliderModel",
+        state: { value: 5 },
+        buffers: [],
+      },
     },
   }),
 

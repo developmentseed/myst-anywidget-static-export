@@ -26,8 +26,8 @@ export function putBuffers(
       buf = new DataView(buf instanceof ArrayBuffer ? buf : buf.buffer);
     }
     let obj = state;
-    for (let j = 0; j < path.length - 1; j++) obj = obj[path[j]];
-    obj[path[path.length - 1]] = buf;
+    for (let j = 0; j < path.length - 1 && obj != null; j++) obj = obj[path[j]];
+    if (obj != null) obj[path[path.length - 1]] = buf;
   }
 }
 

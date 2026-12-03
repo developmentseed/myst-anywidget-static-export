@@ -22,26 +22,19 @@ export function writeFileIfChanged(filePath: string, content: string): void {
 }
 
 // Wrap the user's ESM with the shared runtime + an initialize/render bootstrap.
-// The user module is loaded via a Blob URL so its source stays byte-for-byte
-// untouched.
+// The user's source travels as a string (byte-for-byte untouched); the runtime
+// imports it through a Blob URL, once per distinct source per page.
 export function buildWrapperModule(source: string): string {
   return `${RUNTIME_SOURCE}
 
 const __mystUserModuleSource = ${JSON.stringify(source)};
-const __mystUserModuleUrl = URL.createObjectURL(new Blob([__mystUserModuleSource], { type: 'text/javascript' }));
-const __mystUserModulePromise = import(__mystUserModuleUrl);
-
-async function __mystUserWidget() {
-  const mod = await __mystUserModulePromise;
-  return mod.default !== undefined ? mod.default : mod;
-}
 
 export default {
-  async initialize(args) {
-    return initializeStaticWidget(await __mystUserWidget(), args);
+  initialize(args) {
+    return initializeStaticWidget(__mystUserModuleSource, args);
   },
-  async render(args) {
-    return renderStaticWidget(await __mystUserWidget(), args);
+  render(args) {
+    return renderStaticWidget(__mystUserModuleSource, args);
   },
 };
 `;

@@ -116,17 +116,70 @@ describe("anywidget-static-export plugin", () => {
       expect(node.id).toBe("container1");
       expect(node.model.children).toEqual(["IPY_MODEL_childA", "IPY_MODEL_childB"]);
 
-      // Both children are bundled (neither sibling dropped), each carrying its own
+      // Both children are bundled (neither sibling dropped), each carrying its
       // _esm and _css so host.renderChild can mount and style it at runtime.
       const submodels = node.model._myst_submodels;
       expect(Object.keys(submodels).sort()).toEqual(["childA", "childB"]);
-      for (const id of ["childA", "childB"]) {
-        expect(typeof submodels[id].state._esm).toBe("string");
-        expect(submodels[id].state._esm.length).toBeGreaterThan(0);
-        expect(typeof submodels[id].state._css).toBe("string");
-      }
       expect(submodels.childA.state._css).toMatch(/\.child-a/);
       expect(submodels.childB.state._css).toMatch(/\.child-b/);
+
+      // The children are of one class: their identical ESM is stored once and
+      // each child refers to it.
+      const texts = Object.entries(node.model._myst_texts) as [string, string][];
+      expect(texts).toHaveLength(1);
+      const [name, esm] = texts[0];
+      expect(esm).toMatch(/export default/);
+      expect(submodels.childA.state._esm).toBe(`_myst_text:${name}`);
+      expect(submodels.childB.state._esm).toBe(`_myst_text:${name}`);
+    });
+  });
+
+  it("keeps the widget's own state keys, minus its code, and lists them", async () => {
+    await inTmpDir("simple-counter.ipynb", async ({ notebookPath }) => {
+      const tree = buildAstForNotebook(notebookPath);
+      await transform(tree, { path: notebookPath });
+
+      const [node] = nodesOfType(tree, "anywidget") as any[];
+      // _-prefixed state stays readable in the browser; the code does not ride in
+      // the page data (it is in the wrapper module).
+      expect(node.model._anywidget_id).toBe("tests.Counter");
+      expect(node.model._esm).toBeUndefined();
+      expect(node.model._myst_state_keys.sort()).toEqual(
+        ["_anywidget_id", "label", "value", "widget_id"].sort(),
+      );
+    });
+  });
+
+  it("ships anywidgets that are never displayed on one displayed widget only", async () => {
+    await inTmpDir("not-displayed.ipynb", async ({ notebookPath }) => {
+      const tree = buildAstForNotebook(notebookPath);
+      await transform(tree, { path: notebookPath });
+
+      const [first, second] = nodesOfType(tree, "anywidget") as any[];
+      expect([first.id, second.id]).toEqual(["shown1", "shown2"]);
+
+      // The undisplayed anywidgets and what they reference, except models that
+      // are displayed anyway (shown1). Non-anywidget orphans stay out.
+      expect(Object.keys(first.model._myst_page_models).sort()).toEqual([
+        "controller",
+        "linker",
+        "options",
+      ]);
+      expect(first.model._myst_page_models.linker.state.source).toBe("IPY_MODEL_shown1");
+      expect(second.model._myst_page_models).toBeUndefined();
+      expect(first.model._myst_submodels).toEqual({});
+    });
+  });
+
+  it("prefers a visible widget to carry the undisplayed models", async () => {
+    await inTmpDir("not-displayed.ipynb", async ({ notebookPath }) => {
+      const tree = buildAstForNotebook(notebookPath);
+      (tree.children![0].children![0] as any).visibility = "remove";
+      await transform(tree, { path: notebookPath });
+
+      const [first, second] = nodesOfType(tree, "anywidget") as any[];
+      expect(first.model._myst_page_models).toBeUndefined();
+      expect(Object.keys(second.model._myst_page_models)).toHaveLength(3);
     });
   });
 
