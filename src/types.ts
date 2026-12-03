@@ -69,8 +69,15 @@ export type SubModelBundle = Record<string, SubModelEntry>;
 
 /** The `node.model` payload, with our private `_myst_*` keys. */
 export interface InitialModel {
+  /** The widget's own state keys (the theme's model cannot enumerate them). */
+  _myst_state_keys?: string[];
   _myst_buffers?: BufferEntry[];
+  /** Models this widget references, transitively. */
   _myst_submodels?: SubModelBundle;
+  /** Anywidget models nothing displayed reaches; on one widget per page. */
+  _myst_page_models?: SubModelBundle;
+  /** `_esm`/`_css` texts shared by several bundled models, by name. */
+  _myst_texts?: Record<string, string>;
   _myst_links?: JsLink[];
   _myst_root_id?: string;
   _myst_anywidget_id?: string;

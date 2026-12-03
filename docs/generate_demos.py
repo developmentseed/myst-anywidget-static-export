@@ -143,10 +143,10 @@ def build_container_demo():
             "## The container\n"
             "\n"
             "`widgets/row/widget.py` is a tiny `anywidget.AnyWidget` whose "
-            "`children` trait holds child widgets and which declares "
-            "`_myst_child_traits = ['children']` so the static-export plugin knows "
-            "those refs are renderable. `widgets/row/widget.js` reads the child "
-            "refs and mounts each with `host.renderChild`.",
+            "`children` trait holds child widgets. The static-export plugin exports "
+            "every widget a displayed widget references, so nothing else needs "
+            "declaring. `widgets/row/widget.js` reads the child refs and mounts each "
+            "with `host.renderChild`.",
         ),
         _code(
             "import-cell",

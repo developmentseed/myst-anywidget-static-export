@@ -8,3 +8,5 @@ src/generated/
 __pycache__/
 *.tsbuildinfo
 .DS_Store
+tests/conformance/.work/
+.ipynb_checkpoints/

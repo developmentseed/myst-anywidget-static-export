@@ -1,65 +1,46 @@
 // Runtime for MyST static anywidget exports.
 //
 // This module is bundled to a string at build time (scripts/build.mjs) and
-// shipped to the browser as the shared host module. Generated wrapper modules
-// import `initializeStaticWidget` / `renderStaticWidget` from it, keeping the
-// user's original ESM untouched while shaping the browser-side glue around
-// anywidget AFM concepts: AnyModel, a scoped registry, and host.getModel/getWidget.
+// prepended to every generated wrapper module. The MyST theme imports a wrapper
+// per displayed widget and calls its `initialize({ model })` and
+// `render({ model, el })` with its own model object. We use that object only as
+// the source of the initial state: the widget's code receives the page's
+// canonical model for that widget (see registry.ts) and a `host`.
 
-import { ensureShadowCss } from "./css.js";
-import { host, registry, setupModel } from "./registry.js";
-import { keysForState } from "./refs.js";
+import type { Model } from "./model.js";
+import { registry, type Registry } from "./registry.js";
 
-function normalizeModule(mod: any): any {
-  const candidate = mod && mod.default !== undefined ? mod.default : mod;
-  if (typeof candidate === "function") return candidate;
-  return candidate || {};
+interface ThemeArgs {
+  model: { get(key: string): any };
+  el: Element;
 }
 
-export async function initializeStaticWidget(userModule: any, args: any): Promise<any> {
-  let widget = normalizeModule(userModule);
-  setupModel(args.model);
-  const nextArgs = Object.assign({}, args, { host: host() });
-  if (typeof widget === "function") {
-    widget = await widget(nextArgs);
+const adopted = new WeakMap<object, { reg: Registry; model: Model }>();
+
+function adopt(esm: string, args: ThemeArgs): { reg: Registry; model: Model } {
+  let entry = adopted.get(args.model);
+  if (!entry) {
+    const reg = registry();
+    entry = { reg, model: reg.adoptRoot(args.model, esm) };
+    adopted.set(args.model, entry);
   }
-  let exports: any = undefined;
-  if (widget && typeof widget.initialize === "function") {
-    const result = await widget.initialize(nextArgs);
-    if (result && typeof result === "object") exports = result;
-  }
-  const rootId = args.model && args.model.get && args.model.get("_myst_root_id");
-  const widgetId = args.model && args.model.get && args.model.get("widget_id");
-  const anywidgetId = args.model && args.model.get && args.model.get("_myst_anywidget_id");
-  const reg = registry();
-  reg.registerBinding(args.model, {
-    keys: keysForState({ widget_id: widgetId, _anywidget_id: anywidgetId }, rootId),
-    exports,
-    render: (opts: any) =>
-      renderStaticWidget(widget, Object.assign({}, opts, { model: args.model })),
-  });
-  args.model.__mystUserWidget = widget;
-  args.model.__mystUserExports = exports;
-  return exports;
+  return entry;
 }
 
-export async function renderStaticWidget(userModule: any, args: any): Promise<any> {
-  let widget =
-    args.model && args.model.__mystUserWidget
-      ? args.model.__mystUserWidget
-      : normalizeModule(userModule);
-  setupModel(args.model);
-  if (args.model && args.model.get) {
-    ensureShadowCss(
-      args.el,
-      args.model.get("_myst_css_text"),
-      args.model.get("_myst_css_key"),
-    );
+// Resolves to a function the theme calls when the view unmounts.
+export async function initializeStaticWidget(esm: string, args: ThemeArgs): Promise<() => void> {
+  const { reg, model } = adopt(esm, args);
+  const release = reg.hold();
+  try {
+    await reg.ensureWidget(model);
+  } catch (e) {
+    release();
+    throw e;
   }
-  const nextArgs = Object.assign({}, args, { host: args.host || host() });
-  if (typeof widget === "function") {
-    widget = await widget(nextArgs);
-    if (args.model) args.model.__mystUserWidget = widget;
-  }
-  if (widget && typeof widget.render === "function") return widget.render(nextArgs);
+  return release;
+}
+
+export async function renderStaticWidget(esm: string, args: ThemeArgs): Promise<() => void> {
+  const { reg, model } = adopt(esm, args);
+  return reg.renderInto(model, args.el);
 }

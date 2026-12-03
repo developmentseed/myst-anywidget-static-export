@@ -11,9 +11,11 @@ notebook outputs as static, kernel-free interactive widgets. It was extracted fr
 `dist/plugin.mjs`, distributed as a **GitHub Release asset** (no npm publish).
 
 Background reading: `docs/design-notes.md` (the "9 hacks" — the load-bearing
-browser-side workarounds) and `docs/split-anywidget-static-export-plan.md` (the
-original extraction plan). Detailed upstream-bug write-ups live in the origin
-`anywidget-experiments` repo's `docs/`.
+workarounds — and "Models and the host", how the browser runtime is built).
+Detailed upstream-bug write-ups live in the origin `anywidget-experiments` repo's
+`docs/`. The public contract of the browser runtime is the "Host API (protocol 1)"
+section of `README.md`; `manywidgets` builds against it, so change it only with a
+protocol bump and a `CHANGELOG.md` entry.
 
 ## Architecture
 
@@ -23,11 +25,17 @@ original extraction plan). Detailed upstream-bug write-ups live in the origin
   state, emits sidecar assets under `_widget_assets/`, rewrites `output` nodes to
   `anywidget` nodes. `walk.ts` (AST traversal), `widget-state.ts` (pure helpers),
   `emit.ts` (I/O + manifest + wrapper), `rewrite.ts` (node mutation).
-- `src/runtime/` — **browser-side**. The host runtime mounted in the page:
-  base64→DataView buffers (`buffers.ts`), an event bus (`emitter.ts`), sub-model
-  proxies (`submodel.ts`), shadow-DOM CSS injection (`css.ts`), and the scoped
-  cross-widget registry + model setup (`registry.ts`). `index.ts` exports
-  `initializeStaticWidget` / `renderStaticWidget`.
+- `src/runtime/` — **browser-side**. The host runtime mounted in the page; it
+  stands in for Jupyter's widget manager. `model.ts` is the model object widgets
+  see (one per model id per page; Backbone-style `get/set/on/off/trigger`).
+  `registry.ts` is the per-page registry: it creates the models, runs each
+  anywidget's `initialize` once, binds jslinks, renders views, backs the `host`
+  object and tears the page down when its last widget unmounts. `buffers.ts`
+  (base64→DataView), `emitter.ts` (event bus), `css.ts` (shadow-DOM CSS
+  injection) and `refs.ts` (lookup keys) are helpers. `index.ts` exports
+  `initializeStaticWidget` / `renderStaticWidget`, which the wrapper modules call.
+  The theme's `MystAnyModel` is only read for initial state, never patched or
+  passed to widget code.
 - `src/types.ts`, `src/constants.ts` — local typings and constants. No MyST runtime
   imports; the package has **zero non-dev dependencies**. Prefer local typings over
   adding deps.
@@ -59,11 +67,17 @@ Rules:
   rebuilds are idempotent (stable mtimes). A test asserts this — keep it true.
 - The widget-state contract: read from
   `notebook.metadata.widgets["application/vnd.jupyter.widget-state+json"].state`.
+- Page weight: a model's state is large (ESM bundles, base64 buffers). Do not
+  attach the same state to more nodes than today; undisplayed models go on one
+  displayed widget per page (`_myst_page_models`).
+- Every wrapper module carries its own copy of the runtime; shared state lives
+  only in the registry object behind `globalThis.__myst_anywidget_hosts`
+  (private). Code that must be consistent across widgets belongs in the registry.
 
 ## How to work
 
 ```bash
-npm test            # build + 9 vitest behavior cases (tests/transform.test.ts)
+npm test            # build + vitest: tests/transform.test.ts, tests/runtime.test.ts (jsdom)
 npm run typecheck   # tsc --noEmit
 nox -s docs-live    # the real MyST demo site, live reload
 nox -s docs         # static HTML → docs/_build/html
@@ -78,10 +92,17 @@ a git no-op when widgets are unchanged). `nox -s docs` / `docs-live` regenerate 
 automatically; run `nox -s gen-demos` after editing a demo widget. Widget dep
 versions are pinned in `noxfile.py` (`WIDGET_DEPS`) for reproducibility.
 
-The behavior tests cover the input→output contract (node rewrite, VBox unwrap,
-buffers, submodels, CSS inlining, no-op, manifest, jslink, idempotency) and
-deliberately avoid asserting on hashes or runtime internals — refactor freely as
-long as they stay green.
+`tests/transform.test.ts` covers the input→output contract of the transform
+(node rewrite, VBox unwrap, buffers, submodels, undisplayed models, CSS inlining,
+no-op, manifest, jslink, idempotency) and deliberately avoids asserting on hashes
+or runtime internals. `tests/runtime.test.ts` covers host protocol 1 bullet by
+bullet: it builds a page with the real transform helpers and drives the runtime
+under jsdom. Refactor freely as long as both stay green.
+
+`tests/conformance/` runs the same Playwright checks against a static build and
+against live JupyterLab (see its README). It needs a browser and network access,
+so it is not in `npm test` or CI; run it when you change `src/runtime/`. When
+static and live behaviour differ, live is right.
 
 The true end-to-end check is loading the built docs site (`nox -s docs` then serve
 `docs/_build/html`, or `nox -s docs-live`) and confirming the counter renders and
